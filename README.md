@@ -34,7 +34,7 @@ No databases. No daemons. No bundled AI. Just **6 runtime dependencies** and a G
             │ MCP (stdio)  │ Terminal
             v              v
     ┌────────────┐  ┌────────────┐
-    │ MCP Server │  │    CLI    │
+    │ MCP Server │  │    CLI     │
     └─────┬──────┘  └─────┬──────┘
           │    siblings    │
           └───────┬───────┘
