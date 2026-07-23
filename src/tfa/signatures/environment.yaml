@@ -1,0 +1,65 @@
+- id: fips-bash-which
+  name: FIPS bash 'which' function error
+  category: environment
+  severity: low
+  patterns:
+    - "bash: which: syntax error"
+    - "error importing function definition for 'which'"
+  description: >
+    FIPS-enabled clusters export a 'which' shell function that
+    some bash versions cannot parse. This is environment noise
+    and not a code bug.
+  action: ignore
+  resolution: >
+    Safe to ignore. The test failure is caused by something else —
+    look at subsequent errors in the log.
+
+- id: expired-credentials
+  name: Expired cluster credentials
+  category: environment
+  severity: medium
+  patterns:
+    - "Unauthorized"
+    - "error: You must be logged in to the server"
+    - "the server has asked for the client to provide credentials"
+    - "certificate has expired or is not yet valid"
+  description: >
+    Cluster credentials (kubeadmin password or token) have expired
+    or been rotated since the test was configured.
+  action: investigate
+  resolution: >
+    Get fresh credentials from the cluster deployment log or
+    Slack channel and re-run: oc login <cluster-url>
+
+- id: dns-resolution
+  name: DNS resolution failure
+  category: environment
+  severity: high
+  patterns:
+    - "no such host"
+    - "could not resolve host"
+    - "dial tcp: lookup .* on .*: no such host"
+  description: >
+    The cluster API or console URL cannot be resolved. The cluster
+    may be down, deprovisioned, or behind a VPN.
+  action: investigate
+  resolution: >
+    Verify the cluster is still running. Check VPN connection.
+    If deprovisioned, request a new cluster.
+
+- id: cluster-unreachable
+  name: Cluster unreachable
+  category: environment
+  severity: high
+  patterns:
+    - "Unable to connect to the server"
+    - "connect: connection refused"
+    - "connect: connection timed out"
+    - "i/o timeout"
+  description: >
+    The cluster API server is not responding. Could be a network
+    issue, cluster crash, or maintenance window.
+  action: investigate
+  resolution: >
+    Check if the cluster is running. Verify network/VPN connectivity.
+    Check for scheduled maintenance windows.

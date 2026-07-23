@@ -1,0 +1,86 @@
+{
+  "stats": {
+    "suites": 2,
+    "tests": 5,
+    "passes": 3,
+    "pending": 0,
+    "failures": 2,
+    "skipped": 0,
+    "duration": 45000
+  },
+  "results": [
+    {
+      "file": "tests/cypress/tests/e2e/configuration_policy_resourceselector.cy.js",
+      "suites": [
+        {
+          "title": "GRC: Test Configuration policy resource selector",
+          "tests": [
+            {
+              "title": "RHACM4K-54216: Verify resource selector behaviour: empty labels",
+              "fullTitle": "GRC: Test Configuration policy resource selector RHACM4K-54216: Verify resource selector behaviour: empty labels",
+              "duration": 12000,
+              "pass": false,
+              "fail": true,
+              "pending": false,
+              "skipped": false,
+              "err": {
+                "message": "Timed out retrying after 30000ms: violation - configmaps [configmap-48010-dev-1784647075, configmap-48010-prod-1784647075, configmap-48010-test-1784647075, configmap-48010-dev-1784648406, configmap-48010-prod-1784648406, configmap-48010-test-1784648406] found but not as specified in namespace grc-qe",
+                "estack": "AssertionError: expected message to match\n    at Context.eval (cypress/support/views.js:123:45)"
+              }
+            },
+            {
+              "title": "RHACM4K-54217: Verify resource selector behaviour: match single resource",
+              "fullTitle": "GRC: Test Configuration policy resource selector RHACM4K-54217: Verify resource selector behaviour: match single resource",
+              "duration": 8000,
+              "pass": true,
+              "fail": false,
+              "pending": false,
+              "skipped": false,
+              "err": {}
+            },
+            {
+              "title": "RHACM4K-54218: Verify resource selector behaviour: match multiple resources",
+              "fullTitle": "GRC: Test Configuration policy resource selector RHACM4K-54218: Verify resource selector behaviour: match multiple resources",
+              "duration": 9000,
+              "pass": true,
+              "fail": false,
+              "pending": false,
+              "skipped": false,
+              "err": {}
+            }
+          ],
+          "suites": []
+        },
+        {
+          "title": "GRC: Template policy hub tests",
+          "tests": [
+            {
+              "title": "RHACM4K-20356: Verify hub template with fromSecret",
+              "fullTitle": "GRC: Template policy hub tests RHACM4K-20356: Verify hub template with fromSecret",
+              "duration": 5000,
+              "pass": false,
+              "fail": true,
+              "pending": false,
+              "skipped": false,
+              "err": {
+                "message": "bash: which: syntax error: unexpected end of file\nerror importing function definition for 'which'\nviolation - configmaps not found: [copied-secret-20356-1784647075]",
+                "estack": "Error: command failed\n    at Context.eval (cypress/support/commands.js:45:12)"
+              }
+            },
+            {
+              "title": "RHACM4K-20357: Verify hub template resolution",
+              "fullTitle": "GRC: Template policy hub tests RHACM4K-20357: Verify hub template resolution",
+              "duration": 11000,
+              "pass": true,
+              "fail": false,
+              "pending": false,
+              "skipped": false,
+              "err": {}
+            }
+          ],
+          "suites": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+# TFA Report — Build #{{ build.number }}
+
+**Build URL:** {{ build.url }}
+**Result:** {{ build.result | default("UNKNOWN") }}
+**Duration:** {{ (build.duration_ms / 1000) | round(1) }}s
+**Generated:** {{ generated_at }}
+
+---
+
+## Summary
+
+| Metric | Count |
+|--------|-------|
+| Total Tests | {{ report.total }} |
+| Passed | {{ report.passed }} |
+| Failed | {{ report.failed }} |
+| Skipped | {{ report.skipped }} |
+| Pass Rate | {{ report.pass_rate }}% |
+
+---
+
+## Classified Failures
+{% if classification.matched %}
+{% for f in classification.matched %}
+### {{ loop.index }}. {{ f.signature.name }} ({{ f.signature.severity }})
+
+- **Category:** {{ f.signature.category }}
+- **Action:** {{ f.signature.action }}
+- **Pattern:** `{{ f.matched_pattern }}`
+
+**Error excerpt:**
+```
+{{ f.error[:500] }}
+```
+
+**Resolution:** {{ f.signature.resolution }}
+
+{% endfor %}
+{% else %}
+No failures matched known signatures.
+{% endif %}
+
+---
+
+## Unclassified Failures
+{% if classification.unmatched %}
+These errors did not match any known signature and require manual investigation:
+
+{% for error in classification.unmatched %}
+### Unclassified {{ loop.index }}
+
+```
+{{ error[:500] }}
+```
+
+{% endfor %}
+{% else %}
+All failures were classified.
+{% endif %}
+
+---
+{% if cluster_status %}
+## Cluster Status
+
+- **Logged in:** {{ cluster_status.logged_in }}
+{% if cluster_status.server %}- **Server:** {{ cluster_status.server }}{% endif %}
+{% if cluster_status.user %}- **User:** {{ cluster_status.user }}{% endif %}
+{% if cluster_status.error %}- **Error:** {{ cluster_status.error }}{% endif %}
+{% if stale_resources %}
+### Stale Resources Found: {{ stale_resources | length }}
+
+| Kind | Name | Namespace |
+|------|------|-----------|
+{% for r in stale_resources %}| {{ r.kind }} | {{ r.name }} | {{ r.namespace }} |
+{% endfor %}
+{% endif %}
+{% endif %}
+
+---
+
+## Next Steps
+{% if classification.matched %}
+{% set cleanup_needed = classification.matched | selectattr("signature.action", "equalto", "cleanup") | list %}
+{% set code_fixes = classification.matched | selectattr("signature.action", "equalto", "code_fix") | list %}
+{% set to_ignore = classification.matched | selectattr("signature.action", "equalto", "ignore") | list %}
+{% if cleanup_needed %}
+- [ ] **Clean cluster resources** — {{ cleanup_needed | length }} failure(s) caused by stale resources
+{% endif %}
+{% if code_fixes %}
+- [ ] **Fix code** — {{ code_fixes | length }} failure(s) require code changes
+{% endif %}
+{% if to_ignore %}
+- [x] **Ignore** — {{ to_ignore | length }} failure(s) are known environment noise
+{% endif %}
+{% endif %}
+{% if classification.unmatched %}
+- [ ] **Investigate** — {{ classification.unmatched | length }} unclassified failure(s) need manual analysis
+{% endif %}
+{% if not classification.matched and not classification.unmatched %}
+- All tests passed or all failures have been addressed.
+{% endif %}

@@ -1,0 +1,86 @@
+- id: go-template-invalid-string
+  name: Go template invalid string operand
+  category: code_bug
+  severity: high
+  patterns:
+    - "invalid string operand"
+    - "bad character.*in string"
+    - 'template:.*executing.*at.*error calling'
+  description: >
+    A Go template expression contains invalid string syntax,
+    often caused by escaped quotes reaching the template engine
+    literally (e.g. backslash-quote instead of proper quoting).
+  action: code_fix
+  resolution: >
+    Check the YAML template for escaped quotes. If using heredoc
+    (cat <<'EOF'), replace backslash-quote with plain quotes.
+    For nested hub templates, use backtick raw strings.
+
+- id: namespace-too-long
+  name: Namespace field validation "Too long" error
+  category: code_bug
+  severity: high
+  patterns:
+    - 'Too long: may not be more than 0 bytes'
+    - 'namespace.*Too long'
+  description: >
+    A namespace field contains a non-empty value where an empty
+    string is expected (maxLength: 0). Often caused by literal
+    backslash-quote characters in namespace fields when using
+    heredoc YAML application.
+  action: code_fix
+  resolution: >
+    Remove the namespace field entirely from extraDependencies,
+    or ensure it contains an actual empty string (not escaped quotes).
+
+- id: rego-parse-error
+  name: Gatekeeper Rego parse error
+  category: code_bug
+  severity: high
+  patterns:
+    - "rego_parse_error"
+    - "unexpected.*token.*rego"
+  description: >
+    A Gatekeeper constraint template contains a Rego syntax error,
+    often caused by escaped quotes in the Rego policy body when
+    switching from echo to heredoc YAML application.
+  action: code_fix
+  resolution: >
+    Check the constraint template YAML for backslash-quote
+    characters in the Rego block. Replace with plain quotes.
+
+- id: heredoc-escape-literal
+  name: Heredoc passing escaped characters literally
+  category: code_bug
+  severity: medium
+  patterns:
+    - 'unexpected.*\\\\"'
+    - 'invalid.*\\\\"'
+    - 'backslash.*quote'
+  description: >
+    A YAML file written for echo-based application contains
+    backslash-escaped characters that are passed literally
+    through heredoc (cat <<'EOF'). The echo approach stripped
+    backslashes; heredoc preserves them.
+  action: code_fix
+  resolution: >
+    Replace all backslash-quote sequences with plain quotes
+    in the affected YAML files.
+
+- id: cypress-timeout
+  name: Cypress command timeout
+  category: infra
+  severity: medium
+  patterns:
+    - "Timed out retrying after \\d+ms"
+    - "cy\\..*timed out"
+    - "AssertionError.*expected.*but (got|found)"
+  description: >
+    A Cypress command or assertion timed out waiting for
+    an expected condition. Could be a slow cluster, a policy
+    that never reaches the expected state, or a genuine bug.
+  action: investigate
+  resolution: >
+    Check the cluster health and policy status. If the cluster
+    is healthy, this may indicate a code bug in the test or
+    the policy under test.

@@ -1,0 +1,45 @@
+- id: stale-configmaps
+  name: Stale test configmaps from previous runs
+  category: environment
+  severity: medium
+  patterns:
+    - "configmaps \\[.*\\d{10}.*\\d{10}.*\\]"
+    - "expected \\d+ (configmap|resource).*found \\d+"
+  description: >
+    Multiple RESOURCE_IDs appear in the assertion message,
+    indicating leftover configmaps from a previous test run
+    that were not cleaned up.
+  action: cleanup
+  resolution: >
+    Clean stale resources from the cluster before re-running:
+    tfa clean <cluster-url>
+
+- id: stale-policies
+  name: Stale test policies from previous runs
+  category: environment
+  severity: medium
+  patterns:
+    - "policy .* already exists"
+    - "policies \\[.*\\d{10}.*\\d{10}.*\\]"
+  description: >
+    Policies from a previous test run remain on the cluster,
+    causing naming conflicts or assertion mismatches.
+  action: cleanup
+  resolution: >
+    Clean stale resources from the cluster before re-running:
+    tfa clean <cluster-url>
+
+- id: stale-placements
+  name: Orphaned placements and placement bindings
+  category: environment
+  severity: low
+  patterns:
+    - "placement.*already exists"
+    - "placementbinding.*already exists"
+  description: >
+    Placements or placement bindings from previous test runs
+    were not cleaned up, causing creation failures.
+  action: cleanup
+  resolution: >
+    Clean stale resources from the cluster before re-running:
+    tfa clean <cluster-url>
