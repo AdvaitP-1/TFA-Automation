@@ -15,7 +15,7 @@
 
 <br>
 
-**TFA Automation** is an MCP server + CLI that automates the tedious parts of test failure analysis. It connects Jenkins, Slack, your OpenShift cluster, and Jira into a single workflow — then lets your LLM (Claude Code, Cursor, or anything that speaks MCP) do the reasoning.
+**TFA Automation** is an MCP server + CLI that automates the tedious parts of test failure analysis. It connects Jenkins, Slack, your OpenShift cluster, and Jira into a single workflow which lets your LLM (Claude Code, Cursor, or anything that speaks MCP) do the reasoning.
 
 No databases. No daemons. No bundled AI. Just **6 runtime dependencies** and a Go sidecar that makes cluster access and log parsing fast.
 
