@@ -61,10 +61,11 @@ type ParseLogParams struct {
 
 // LogMatch represents a single matched line from log parsing.
 type LogMatch struct {
-	Line       int    `json:"line"`
-	Text       string `json:"text"`
-	Keyword    string `json:"keyword"`
-	Confidence string `json:"confidence"`
+	Line       int      `json:"line"`
+	Text       string   `json:"text"`
+	Keyword    string   `json:"keyword"`
+	Confidence string   `json:"confidence"`
+	Context    []string `json:"context,omitempty"`
 }
 
 // ParseLogResult is the response from logparser.parse.

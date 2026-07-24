@@ -18,6 +18,11 @@ var DefaultKeywords = []string{
 	"timed out", "crash", "segfault", "oom", "killed",
 }
 
+const (
+	contextBefore = 2
+	contextAfter  = 1
+)
+
 // ParseFile streams a log file line-by-line through the Aho-Corasick
 // matcher, emitting only lines that contain error-related keywords.
 // Memory usage is O(1) relative to file size — only one line buffer
@@ -33,6 +38,8 @@ func ParseFile(path string, keywords []string) (*types.ParseLogResult, error) {
 }
 
 // ParseReader streams from any io.Reader (file, network, stdin).
+// Each match includes surrounding context lines (2 before, 1 after)
+// so the output is self-contained without needing the full log.
 func ParseReader(r io.Reader, keywords []string) (*types.ParseLogResult, error) {
 	if len(keywords) == 0 {
 		keywords = DefaultKeywords
@@ -40,10 +47,18 @@ func ParseReader(r io.Reader, keywords []string) (*types.ParseLogResult, error) 
 
 	matcher := NewMatcher(keywords)
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024) // 10MB max line
+	scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
 
 	result := &types.ParseLogResult{}
 	lineNum := 0
+
+	// Ring buffer for context-before lines
+	ring := make([]string, contextBefore)
+	ringIdx := 0
+
+	// Track how many after-context lines we still owe
+	afterRemaining := 0
+	var lastMatch *types.LogMatch
 
 	for scanner.Scan() {
 		lineNum++
@@ -51,11 +66,20 @@ func ParseReader(r io.Reader, keywords []string) (*types.ParseLogResult, error) 
 		result.BytesRead += int64(len(line)) + 1
 
 		hits := matcher.Match(line)
+
+		// If we owe after-context lines to the previous match, append
+		if afterRemaining > 0 && lastMatch != nil {
+			lastMatch.Context = append(lastMatch.Context, truncateLine(line))
+			afterRemaining--
+		}
+
 		if len(hits) == 0 {
+			// Store in ring buffer for future context-before
+			ring[ringIdx%contextBefore] = line
+			ringIdx++
 			continue
 		}
 
-		// Take the first keyword hit for labeling
 		keyword := matcher.Keyword(hits[0])
 
 		confidence := "low"
@@ -65,18 +89,32 @@ func ParseReader(r io.Reader, keywords []string) (*types.ParseLogResult, error) 
 			confidence = "medium"
 		}
 
-		// Truncate very long lines to avoid blowing up the response
-		text := line
-		if len(text) > 1000 {
-			text = text[:1000] + "..."
+		text := truncateLine(line)
+
+		// Gather context-before from ring buffer
+		var ctx []string
+		for i := contextBefore; i > 0; i-- {
+			idx := ringIdx - i
+			if idx >= 0 {
+				ctx = append(ctx, truncateLine(ring[idx%contextBefore]))
+			}
 		}
 
-		result.Matches = append(result.Matches, types.LogMatch{
+		match := types.LogMatch{
 			Line:       lineNum,
 			Text:       text,
 			Keyword:    keyword,
 			Confidence: confidence,
-		})
+			Context:    ctx,
+		}
+
+		result.Matches = append(result.Matches, match)
+		lastMatch = &result.Matches[len(result.Matches)-1]
+		afterRemaining = contextAfter
+
+		// Reset ring for next stretch
+		ring[ringIdx%contextBefore] = line
+		ringIdx++
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -86,4 +124,11 @@ func ParseReader(r io.Reader, keywords []string) (*types.ParseLogResult, error) 
 	result.TotalLines = lineNum
 	result.MatchCount = len(result.Matches)
 	return result, nil
+}
+
+func truncateLine(line string) string {
+	if len(line) > 1000 {
+		return line[:1000] + "..."
+	}
+	return line
 }

@@ -1,14 +1,22 @@
-"""Build cache — stores immutable Jenkins build data under ~/.cache/tfa/."""
+"""Build cache — stores immutable Jenkins build data under ~/.cache/tfa/.
+
+Supports build_ref pointers for token-efficient MCP responses:
+follow-up tools resolve a short ref (e.g. "b-230-a3f2") back to
+cached analysis data without re-fetching or re-sending the full URL.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 from tfa.core.config import CACHE_DIR
+
+_ref_registry: dict[str, str] = {}
 
 
 def _cache_key(build_url: str) -> str:
@@ -74,3 +82,24 @@ def clear_all() -> None:
     if CACHE_DIR.exists():
         shutil.rmtree(CACHE_DIR)
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _ref_registry.clear()
+
+
+def create_ref(build_url: str, build_number: int | None = None) -> str:
+    sha = hashlib.sha256(build_url.encode()).hexdigest()[:4]
+    if build_number is not None:
+        ref = f"b-{build_number}-{sha}"
+    else:
+        num_match = re.search(r"/(\d+)/?$", build_url)
+        num = num_match.group(1) if num_match else sha[:6]
+        ref = f"b-{num}-{sha}"
+    _ref_registry[ref] = build_url
+    return ref
+
+
+def resolve_ref(build_ref: str) -> str | None:
+    return _ref_registry.get(build_ref)
+
+
+def store_analysis(build_url: str, analysis: dict[str, Any]) -> Path:
+    return store(build_url, "analysis.json", analysis)

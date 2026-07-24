@@ -45,7 +45,6 @@ Finished: UNSTABLE`
 		t.Fatal("expected at least some matches")
 	}
 
-	// Check that known error lines were caught
 	foundSyntaxError := false
 	foundViolation := false
 	foundTimeout := false
@@ -91,5 +90,77 @@ func TestParseReaderEmpty(t *testing.T) {
 	}
 	if result.MatchCount != 0 {
 		t.Fatalf("expected 0 matches, got %d", result.MatchCount)
+	}
+}
+
+func TestContextLinesBefore(t *testing.T) {
+	log := "line one\nline two\nline three\nthis is an error line\nline five\n"
+	result, err := ParseReader(strings.NewReader(log), []string{"error"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if result.MatchCount != 1 {
+		t.Fatalf("expected 1 match, got %d", result.MatchCount)
+	}
+
+	m := result.Matches[0]
+	if m.Line != 4 {
+		t.Fatalf("expected match on line 4, got %d", m.Line)
+	}
+
+	// Should have 2 context-before lines (line two, line three)
+	if len(m.Context) < 2 {
+		t.Fatalf("expected at least 2 context lines, got %d", len(m.Context))
+	}
+	if m.Context[0] != "line two" {
+		t.Errorf("context[0] = %q, want %q", m.Context[0], "line two")
+	}
+	if m.Context[1] != "line three" {
+		t.Errorf("context[1] = %q, want %q", m.Context[1], "line three")
+	}
+}
+
+func TestContextLinesAfter(t *testing.T) {
+	log := "line one\nthis has error\nline after\nline four\n"
+	result, err := ParseReader(strings.NewReader(log), []string{"error"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if result.MatchCount != 1 {
+		t.Fatalf("expected 1 match, got %d", result.MatchCount)
+	}
+
+	m := result.Matches[0]
+
+	// Should have 1 context-before (line one) + 1 context-after (line after)
+	hasAfter := false
+	for _, c := range m.Context {
+		if c == "line after" {
+			hasAfter = true
+		}
+	}
+	if !hasAfter {
+		t.Errorf("expected 'line after' in context, got %v", m.Context)
+	}
+}
+
+func TestContextAtStartOfFile(t *testing.T) {
+	log := "error on first line\nline two\n"
+	result, err := ParseReader(strings.NewReader(log), []string{"error"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if result.MatchCount != 1 {
+		t.Fatalf("expected 1 match, got %d", result.MatchCount)
+	}
+
+	m := result.Matches[0]
+	// No context-before lines at start of file — should not panic
+	// Context will include after-context only
+	if m.Line != 1 {
+		t.Errorf("expected match on line 1, got %d", m.Line)
 	}
 }
