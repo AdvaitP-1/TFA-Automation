@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections import Counter
 from typing import Any
 
@@ -18,15 +19,18 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
-from tfa.analyzers.classifier import FailureClassifier
+from tfa.analyzers.classifier import SIGNATURES_DIR, FailureClassifier
+from tfa.analyzers.guardrails import validate_signature
 from tfa.analyzers.mochawesome import MochawesomeReport, parse_from_json
 from tfa.connectors import cluster, jenkins, jira, slack
 from tfa.core import cache
-from tfa.core.config import load_config
+from tfa.core.config import USER_SIGNATURES_DIR, load_config
+
+logger = logging.getLogger(__name__)
 
 server = Server("tfa-automation")
 config = load_config()
-classifier = FailureClassifier()
+classifier = FailureClassifier(signature_dirs=[USER_SIGNATURES_DIR, SIGNATURES_DIR])
 
 
 def _text(data: Any) -> list[TextContent]:
@@ -271,6 +275,186 @@ async def list_tools() -> list[Tool]:
                 "required": ["failing_build_url", "passing_build_url"],
             },
         ),
+        Tool(
+            name="propose_signature",
+            description=(
+                "Propose a new failure signature from an unclassified error. "
+                "Validates via guardrails (regex, breadth, specificity, duplicates) "
+                "and saves to the user signature library if all checks pass."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "string",
+                        "description": "The original unclassified error string",
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "Unique kebab-case ID (e.g. 'api-v1-removed')",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Human-readable signature name",
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "environment|code_bug|infra|version|config|flaky",
+                    },
+                    "severity": {
+                        "type": "string",
+                        "description": "One of: low, medium, high",
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "One of: ignore, investigate, cleanup, code_fix",
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "Regex pattern (case-insensitive, min 15 literal chars)",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "What this failure means",
+                    },
+                    "resolution": {
+                        "type": "string",
+                        "description": "How to fix or investigate this failure",
+                    },
+                },
+                "required": ["error", "id", "name", "category", "action", "pattern"],
+            },
+        ),
+        Tool(
+            name="manage_signatures",
+            description=(
+                "Manage user-created signatures: list, test a pattern, or delete."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "One of: list, test, delete",
+                    },
+                    "id": {
+                        "type": "string",
+                        "description": "Signature ID (for delete)",
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "description": "Regex pattern to test (for test action)",
+                    },
+                    "test_strings": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Strings to test the pattern against",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        Tool(
+            name="resolve_ticket",
+            description=(
+                "Record a Jira ticket, owning team, and solution against "
+                "a build. Links the analysis to a ticket for tracking."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "build_ref": {
+                        "type": "string",
+                        "description": "Build ref from fetch_build",
+                    },
+                    "jira_key": {
+                        "type": "string",
+                        "description": "Jira ticket key (e.g. GRC-1234)",
+                    },
+                    "team": {
+                        "type": "string",
+                        "description": (
+                            "Owning team — auto-assigned from signature "
+                            "category if omitted"
+                        ),
+                    },
+                    "solution": {
+                        "type": "string",
+                        "description": "What was done to resolve (free text)",
+                    },
+                },
+                "required": ["build_ref", "jira_key"],
+            },
+        ),
+        Tool(
+            name="get_team_stats",
+            description=(
+                "Get resolution stats by team: total resolutions, "
+                "unique tickets, from the history database."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Look back N days (default 30)",
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="find_regression",
+            description=(
+                "Walk build history to find when a test started failing. "
+                "Returns the transition build and suspect commits."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "job_url": {
+                        "type": "string",
+                        "description": "Jenkins job URL (not build URL)",
+                    },
+                    "test_name": {
+                        "type": "string",
+                        "description": "Full test title to trace",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max builds to check (default 20)",
+                    },
+                },
+                "required": ["job_url", "test_name"],
+            },
+        ),
+        Tool(
+            name="get_trends",
+            description=(
+                "Get failure trends from analysis history: "
+                "top failures, flaky tests, build stats over time."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "job_name": {
+                        "type": "string",
+                        "description": "Filter by job name (optional)",
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Look back N days (default 30)",
+                    },
+                    "top": {
+                        "type": "integer",
+                        "description": "Top N failures (default 10)",
+                    },
+                    "include_flaky": {
+                        "type": "boolean",
+                        "description": "Include flaky test detection",
+                    },
+                },
+            },
+        ),
     ]
 
 
@@ -287,9 +471,9 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
             case "classify_failures":
                 return _handle_classify(arguments)
             case "check_cluster":
-                return _handle_check_cluster(arguments)
+                return await _handle_check_cluster(arguments)
             case "cleanup_cluster":
-                return _handle_cleanup_cluster(arguments)
+                return await _handle_cleanup_cluster(arguments)
             case "fetch_slack_message":
                 return await _handle_fetch_slack(arguments)
             case "trigger_rerun":
@@ -300,10 +484,23 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
                 return _handle_list_signatures(arguments)
             case "compare_builds":
                 return await _handle_compare_builds(arguments)
+            case "propose_signature":
+                return _handle_propose_signature(arguments)
+            case "manage_signatures":
+                return _handle_manage_signatures(arguments)
+            case "resolve_ticket":
+                return await _handle_resolve_ticket(arguments)
+            case "get_team_stats":
+                return await _handle_get_team_stats(arguments)
+            case "find_regression":
+                return await _handle_find_regression(arguments)
+            case "get_trends":
+                return await _handle_get_trends(arguments)
             case _:
                 return _text({"error": f"Unknown tool: {name}"})
-    except Exception as e:
-        return _text({"error": str(e), "tool": name})
+    except Exception:
+        logger.exception("Tool '%s' failed", name)
+        return _text({"error": "Internal error — check server logs", "tool": name})
 
 
 # ---------------------------------------------------------------------------
@@ -313,8 +510,8 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
 async def _handle_fetch_build(args: dict[str, Any]) -> list[TextContent]:
     build_url = args["build_url"]
 
-    build_info = await jenkins.fetch_build_info(build_url, config)
-    console_log = await jenkins.fetch_console_log(build_url, config)
+    build_info = await asyncio.to_thread(jenkins.fetch_build_info, build_url, config)
+    console_log = await asyncio.to_thread(jenkins.fetch_console_log, build_url, config)
 
     # Cache the console log for follow-up get_log_lines calls
     cache.store(build_url, "console.log", console_log, complete=not build_info.building)
@@ -323,7 +520,9 @@ async def _handle_fetch_build(args: dict[str, Any]) -> list[TextContent]:
     mochawesome: MochawesomeReport | None = None
     for artifact in build_info.artifacts:
         if "mochawesome" in artifact and artifact.endswith(".json"):
-            raw = await jenkins.fetch_artifact(build_url, artifact, config)
+            raw = await asyncio.to_thread(
+                jenkins.fetch_artifact, build_url, artifact, config,
+            )
             mochawesome = parse_from_json(raw)
             cache.store(build_url, "mochawesome.json", raw)
             break
@@ -341,6 +540,10 @@ async def _handle_fetch_build(args: dict[str, Any]) -> list[TextContent]:
     analysis: dict[str, Any] = {
         "build_url": build_url,
         "build_number": build_info.number,
+        "result": build_info.result,
+        "total_tests": mochawesome.total if mochawesome else 0,
+        "passed": mochawesome.passed if mochawesome else 0,
+        "failed": mochawesome.failed if mochawesome else 0,
         "console_log_lines": console_log.count("\n") + 1,
     }
     if mochawesome:
@@ -536,8 +739,8 @@ def _handle_classify(args: dict[str, Any]) -> list[TextContent]:
     })
 
 
-def _handle_check_cluster(args: dict[str, Any]) -> list[TextContent]:
-    status = cluster.check_login()
+async def _handle_check_cluster(args: dict[str, Any]) -> list[TextContent]:
+    status = await asyncio.to_thread(cluster.check_login)
     resource_id = args.get("resource_id", "")
 
     result: dict[str, Any] = {
@@ -552,31 +755,37 @@ def _handle_check_cluster(args: dict[str, Any]) -> list[TextContent]:
         result["login"]["error"] = status.error
 
     if status.logged_in and resource_id:
-        stale = cluster.find_stale_resources(resource_id)
+        stale = await asyncio.to_thread(
+            cluster.find_stale_resources, resource_id,
+        )
         kind_counts = Counter(r.kind for r in stale)
         result["stale_summary"] = dict(kind_counts)
         result["stale_total"] = len(stale)
         if stale:
-            result["message"] = f"{len(stale)} stale resources — use cleanup_cluster to remove"
+            result["message"] = (
+                f"{len(stale)} stale resources — use cleanup_cluster to remove"
+            )
         else:
             result["message"] = "No stale resources found"
 
     return _text(result)
 
 
-def _handle_cleanup_cluster(args: dict[str, Any]) -> list[TextContent]:
+async def _handle_cleanup_cluster(args: dict[str, Any]) -> list[TextContent]:
     if not args.get("confirm"):
         return _text({
             "error": "Destructive operation — set confirm=true to proceed",
         })
 
     resource_id = args["resource_id"]
-    stale = cluster.find_stale_resources(resource_id)
+    stale = await asyncio.to_thread(
+        cluster.find_stale_resources, resource_id,
+    )
 
     if not stale:
         return _text({"message": "No stale resources found", "deleted": 0})
 
-    results = cluster.delete_resources(stale)
+    results = await asyncio.to_thread(cluster.delete_resources, stale)
     deleted = sum(1 for v in results.values() if v == "deleted")
     failed = sum(1 for v in results.values() if v != "deleted")
     return _text({"deleted": deleted, "failed": failed, "details": results})
@@ -601,7 +810,7 @@ async def _handle_trigger_rerun(args: dict[str, Any]) -> list[TextContent]:
     if test_specs := args.get("test_specs"):
         params["TEST_SPEC"] = test_specs
 
-    location = await jenkins.trigger_build(job_url, config, params)
+    location = await asyncio.to_thread(jenkins.trigger_build, job_url, config, params)
     return _text({"triggered": True, "queue_url": location})
 
 
@@ -630,21 +839,29 @@ async def _handle_compare_builds(args: dict[str, Any]) -> list[TextContent]:
     failing_url = args["failing_build_url"]
     passing_url = args["passing_build_url"]
 
-    failing_info = await jenkins.fetch_build_info(failing_url, config)
-    passing_info = await jenkins.fetch_build_info(passing_url, config)
+    failing_info = await asyncio.to_thread(
+        jenkins.fetch_build_info, failing_url, config,
+    )
+    passing_info = await asyncio.to_thread(
+        jenkins.fetch_build_info, passing_url, config,
+    )
 
     failing_mochawesome = None
     passing_mochawesome = None
 
     for artifact in failing_info.artifacts:
         if "mochawesome" in artifact and artifact.endswith(".json"):
-            raw = await jenkins.fetch_artifact(failing_url, artifact, config)
+            raw = await asyncio.to_thread(
+                jenkins.fetch_artifact, failing_url, artifact, config,
+            )
             failing_mochawesome = parse_from_json(raw)
             break
 
     for artifact in passing_info.artifacts:
         if "mochawesome" in artifact and artifact.endswith(".json"):
-            raw = await jenkins.fetch_artifact(passing_url, artifact, config)
+            raw = await asyncio.to_thread(
+                jenkins.fetch_artifact, passing_url, artifact, config,
+            )
             passing_mochawesome = parse_from_json(raw)
             break
 
@@ -664,6 +881,112 @@ async def _handle_compare_builds(args: dict[str, Any]) -> list[TextContent]:
 
 
 # ---------------------------------------------------------------------------
+# propose_signature — feedback loop with guardrails
+# ---------------------------------------------------------------------------
+
+def _handle_propose_signature(args: dict[str, Any]) -> list[TextContent]:
+    global classifier
+
+    proposed = {
+        "id": args["id"],
+        "name": args["name"],
+        "category": args["category"],
+        "action": args["action"],
+        "pattern": args["pattern"],
+        "severity": args.get("severity", "medium"),
+        "description": args.get("description", ""),
+        "resolution": args.get("resolution", ""),
+    }
+
+    result = validate_signature(
+        proposed=proposed,
+        existing_signatures=classifier.signatures,
+        error_string=args.get("error"),
+    )
+
+    if not result.passed:
+        return _text({
+            "saved": False,
+            "reason": result.failure_reason,
+            "checks": result.to_dict()["checks"],
+        })
+
+    import yaml
+
+    sig_entry = [{
+        "id": proposed["id"],
+        "name": proposed["name"],
+        "category": proposed["category"],
+        "severity": proposed["severity"],
+        "patterns": [proposed["pattern"]],
+        "description": proposed["description"],
+        "action": proposed["action"],
+        "resolution": proposed["resolution"],
+    }]
+
+    USER_SIGNATURES_DIR.mkdir(parents=True, exist_ok=True)
+    sig_file = USER_SIGNATURES_DIR / f"user_{proposed['id']}.yaml"
+    sig_file.write_text(yaml.dump(sig_entry, default_flow_style=False, sort_keys=False))
+
+    classifier = FailureClassifier(signature_dirs=[USER_SIGNATURES_DIR, SIGNATURES_DIR])
+
+    return _text({
+        "saved": True,
+        "file": str(sig_file),
+        "signature_id": proposed["id"],
+        "guardrails_passed": [c.name for c in result.checks if c.passed],
+    })
+
+
+# ---------------------------------------------------------------------------
+# manage_signatures — list, test, delete user signatures
+# ---------------------------------------------------------------------------
+
+def _handle_manage_signatures(args: dict[str, Any]) -> list[TextContent]:
+    global classifier
+    action = args["action"]
+
+    if action == "list":
+        user_sigs = [s for s in classifier.list_signatures() if s.get("source") == "user"]
+        return _text({"user_signatures": user_sigs, "count": len(user_sigs)})
+
+    elif action == "test":
+        import re
+        pattern = args.get("pattern", "")
+        test_strings = args.get("test_strings", [])
+        if not pattern:
+            return _text({"error": "Provide a pattern to test"})
+        try:
+            compiled = re.compile(pattern, re.IGNORECASE)
+        except re.error as e:
+            return _text({"error": f"Invalid regex: {e}"})
+
+        results = [
+            {"string": s, "matches": bool(compiled.search(s))}
+            for s in test_strings
+        ]
+        return _text({"pattern": pattern, "results": results})
+
+    elif action == "delete":
+        sig_id = args.get("id", "")
+        if not sig_id:
+            return _text({"error": "Provide an id to delete"})
+
+        sig_file = USER_SIGNATURES_DIR / f"user_{sig_id}.yaml"
+        if not sig_file.exists():
+            return _text({
+                "error": f"User signature '{sig_id}' not found",
+                "hint": "Only user-created signatures can be deleted, not built-in ones",
+            })
+
+        sig_file.unlink()
+        classifier = FailureClassifier(signature_dirs=[USER_SIGNATURES_DIR, SIGNATURES_DIR])
+        return _text({"deleted": True, "id": sig_id})
+
+    return _text({"error": f"Unknown action: {action}. Use: list, test, delete"})
+
+
+# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
@@ -675,6 +998,120 @@ def _count_log_errors(console_log: str) -> int:
         if any(kw in lower for kw in keywords):
             count += 1
     return count
+
+
+async def _handle_resolve_ticket(args: dict[str, Any]) -> list[TextContent]:
+    from tfa.core.history import HistoryDB
+
+    build_ref = args["build_ref"]
+    jira_key = args["jira_key"]
+    team = args.get("team")
+    solution = args.get("solution")
+
+    build_url = cache.resolve_ref(build_ref)
+    if not build_url:
+        return _text({"error": f"Unknown build_ref: {build_ref}"})
+
+    def _resolve() -> dict[str, Any]:
+        with HistoryDB() as db:
+            build_id = db.get_build_id_by_url(build_url)
+            if not build_id:
+                return {"error": "Build not found in history — run fetch_build first"}
+
+            resolved_team = team
+            if not resolved_team:
+                top = db.get_top_failures(days=9999, limit=1)
+                category = top[0].get("category") if top else None
+                resolved_team = config.team_map.get(category or "", "unknown")
+
+            db.record_resolution(build_id, jira_key, resolved_team, solution)
+            return {
+                "resolved": True,
+                "jira_key": jira_key,
+                "team": resolved_team,
+                "solution": solution,
+                "build_url": build_url,
+            }
+
+    return _text(await asyncio.to_thread(_resolve))
+
+
+async def _handle_get_team_stats(args: dict[str, Any]) -> list[TextContent]:
+    from tfa.core.history import HistoryDB
+
+    days = args.get("days", 30)
+
+    def _query() -> dict[str, Any]:
+        with HistoryDB() as db:
+            return {
+                "team_stats": db.get_team_stats(days=days),
+                "resolutions": db.get_resolutions(days=days),
+            }
+
+    return _text(await asyncio.to_thread(_query))
+
+
+async def _handle_find_regression(args: dict[str, Any]) -> list[TextContent]:
+    from tfa.analyzers.regression import find_regression
+
+    job_url = args["job_url"]
+    test_name = args["test_name"]
+    limit = args.get("limit", 20)
+
+    result = await asyncio.to_thread(find_regression, job_url, test_name, config, limit)
+    if not result:
+        return _text({"error": "Could not determine regression point", "test_name": test_name})
+
+    resp: dict[str, Any] = {
+        "test_name": result.test_name,
+        "first_failing_build": result.first_failing_build,
+        "first_failing_url": result.first_failing_url,
+        "last_passing_build": result.last_passing_build,
+        "last_passing_url": result.last_passing_url,
+        "builds_checked": result.builds_checked,
+        "still_failing": result.still_failing,
+    }
+    if result.suspect_changes:
+        resp["suspect_changes"] = [
+            {
+                "commit": c.commit_id,
+                "author": c.author,
+                "message": c.message,
+            }
+            for c in result.suspect_changes
+        ]
+    return _text(resp)
+
+
+async def _handle_get_trends(args: dict[str, Any]) -> list[TextContent]:
+    def _query() -> dict[str, Any]:
+        from tfa.core.history import HistoryDB
+
+        with HistoryDB() as db:
+            result: dict[str, Any] = {
+                "top_failures": db.get_top_failures(
+                    job_name=job_name, days=days, limit=top,
+                ),
+                "trends": db.get_failure_trends(
+                    job_name=job_name, days=days,
+                ),
+                "build_count": db.get_build_count(
+                    job_name=job_name, days=days,
+                ),
+            }
+            if include_flaky:
+                result["flaky_tests"] = db.get_flaky_tests(
+                    job_name=job_name, days=days,
+                )
+        return result
+
+    job_name = args.get("job_name")
+    days = args.get("days", 30)
+    top = args.get("top", 10)
+    include_flaky = args.get("include_flaky", False)
+
+    result = await asyncio.to_thread(_query)
+    return _text(result)
 
 
 def main() -> None:

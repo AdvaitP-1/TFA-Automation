@@ -26,6 +26,9 @@ CACHE_DIR = _xdg_cache_home() / "tfa"
 DATA_DIR = _xdg_data_home() / "tfa"
 CONFIG_FILE = CONFIG_DIR / "config.toml"
 AUDIT_LOG = DATA_DIR / "audit.log"
+USER_SIGNATURES_DIR = CONFIG_DIR / "signatures"
+LOCAL_ERRORS_DIR = DATA_DIR / "errors"
+DB_FILE = DATA_DIR / "history.db"
 
 
 @dataclass
@@ -47,7 +50,9 @@ class SlackConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SlackConfig:
-        return cls(default_channel=data.get("default_channel", ""))
+        return cls(
+            default_channel=data.get("default_channel", ""),
+        )
 
 
 @dataclass
@@ -63,12 +68,14 @@ class ClusterConfig:
 class JiraConfig:
     base_url: str = ""
     project_key: str = ""
+    auto_create: bool = False
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> JiraConfig:
         return cls(
             base_url=data.get("base_url", ""),
             project_key=data.get("project_key", ""),
+            auto_create=data.get("auto_create", False),
         )
 
 
@@ -86,12 +93,38 @@ class CacheConfig:
 
 
 @dataclass
+class WebhookConfig:
+    port: int = 8765
+    secret: str = ""
+    auto_jira: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WebhookConfig:
+        return cls(
+            port=data.get("port", 8765),
+            secret=data.get("secret", ""),
+            auto_jira=data.get("auto_jira", False),
+        )
+
+
+_DEFAULT_TEAM_MAP: dict[str, str] = {
+    "environment": "qe-infra",
+    "infra": "qe-infra",
+    "code_bug": "dev",
+    "version": "dev",
+    "config": "qe",
+}
+
+
+@dataclass
 class TFAConfig:
     jenkins: JenkinsConfig = field(default_factory=JenkinsConfig)
     slack: SlackConfig = field(default_factory=SlackConfig)
     cluster: ClusterConfig = field(default_factory=ClusterConfig)
     jira: JiraConfig = field(default_factory=JiraConfig)
     cache: CacheConfig = field(default_factory=CacheConfig)
+    webhook: WebhookConfig = field(default_factory=WebhookConfig)
+    team_map: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_TEAM_MAP))
 
 
 def _apply_env_overrides(config: TFAConfig) -> None:
@@ -107,6 +140,12 @@ def _apply_env_overrides(config: TFAConfig) -> None:
         config.slack.default_channel = channel
     if os.environ.get("TFA_CLUSTER_INSECURE", "").lower() in ("1", "true", "yes"):
         config.cluster.insecure_skip_tls = True
+    if os.environ.get("TFA_JIRA_AUTO_CREATE", "").lower() in ("1", "true", "yes"):
+        config.jira.auto_create = True
+    if port := os.environ.get("TFA_WEBHOOK_PORT"):
+        config.webhook.port = int(port)
+    if secret := os.environ.get("TFA_WEBHOOK_SECRET"):
+        config.webhook.secret = secret
 
 
 def load_config(config_path: Path | None = None) -> TFAConfig:
@@ -121,6 +160,9 @@ def load_config(config_path: Path | None = None) -> TFAConfig:
         config.cluster = ClusterConfig.from_dict(data.get("cluster", {}))
         config.jira = JiraConfig.from_dict(data.get("jira", {}))
         config.cache = CacheConfig.from_dict(data.get("cache", {}))
+        config.webhook = WebhookConfig.from_dict(data.get("webhook", {}))
+        if team_map := data.get("team_map"):
+            config.team_map.update(team_map)
 
     _apply_env_overrides(config)
     return config
@@ -130,3 +172,5 @@ def ensure_dirs() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    USER_SIGNATURES_DIR.mkdir(parents=True, exist_ok=True)
+    LOCAL_ERRORS_DIR.mkdir(parents=True, exist_ok=True)

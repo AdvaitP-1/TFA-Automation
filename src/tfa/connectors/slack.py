@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -98,14 +99,21 @@ async def fetch_message(slack_link: str) -> SlackMessage | None:
     )
 
 
-async def post_message(channel: str, text: str, thread_ts: str | None = None) -> bool:
+async def post_message(
+    channel: str,
+    text: str,
+    thread_ts: str | None = None,
+    blocks: list[dict[str, Any]] | None = None,
+) -> bool:
     token = get_credential("slack_token")
     if not token:
         return False
 
-    payload: dict[str, str] = {"channel": channel, "text": text}
+    payload: dict[str, Any] = {"channel": channel, "text": text}
     if thread_ts:
         payload["thread_ts"] = thread_ts
+    if blocks:
+        payload["blocks"] = blocks
 
     async with httpx.AsyncClient() as client:
         resp = await client.post(
@@ -117,3 +125,5 @@ async def post_message(channel: str, text: str, thread_ts: str | None = None) ->
         data = resp.json()
 
     return data.get("ok", False)
+
+
